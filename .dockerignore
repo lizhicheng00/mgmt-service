@@ -1,0 +1,7 @@
+.git
+.github
+.idea
+.env
+bin
+coverage.out
+http-client.private.env.json

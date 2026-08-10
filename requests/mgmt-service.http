@@ -1,0 +1,31 @@
+@baseUrl = http://localhost:8080
+@iamDomainId = domain-demo
+@iamUserId = user-demo
+@clientId = idea-http-client
+
+### Health
+GET {{baseUrl}}/healthz
+
+### IAM exchange
+# proxyToken belongs in http-client.private.env.json and represents the trusted IAM gateway locally.
+POST {{baseUrl}}/v1/auth/iam/exchange
+X-DevBridge-Proxy-Token: {{proxyToken}}
+X-IAM-Domain-Id: {{iamDomainId}}
+X-IAM-User-Id: {{iamUserId}}
+X-IAM-User-Name: demo-user
+Content-Type: application/json
+
+{
+  "clientId": "{{clientId}}",
+  "name": "idea"
+}
+
+> {% client.global.set("apiKey", response.body.apiKey.value); %}
+
+### Current identity
+GET {{baseUrl}}/v1/me
+X-API-Key: {{apiKey}}
+
+### List API keys
+GET {{baseUrl}}/v1/api-keys
+X-API-Key: {{apiKey}}

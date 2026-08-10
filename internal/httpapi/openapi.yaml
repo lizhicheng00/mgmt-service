@@ -1,0 +1,280 @@
+openapi: 3.0.3
+info:
+  title: DevBridge Management API
+  version: 1.0.0
+  description: Manages IAM namespace bindings and DevBridge API keys.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/auth/iam/exchange:
+    post:
+      summary: Exchange an authenticated Huawei IAM identity for an API key
+      description: IAM headers must be supplied by a trusted IAM-authenticating gateway.
+      security:
+        - trustedIAMProxy: []
+      parameters:
+        - $ref: '#/components/parameters/IAMDomainId'
+        - $ref: '#/components/parameters/IAMUserId'
+        - $ref: '#/components/parameters/IAMUserName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/APIKeyRequest'
+      responses:
+        '200':
+          description: IAM identity and newly issued API key
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/me:
+    get:
+      summary: Get the current API key identity
+      security:
+        - apiKeyAuth: []
+      responses:
+        '200':
+          description: Current identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/api-keys:
+    get:
+      summary: List API keys owned by the current IAM principal
+      security:
+        - apiKeyAuth: []
+      responses:
+        '200':
+          description: API key metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/APIKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create an API key
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/APIKeyRequest'
+      responses:
+        '201':
+          description: API key; value is returned only once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuedAPIKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /v1/api-keys/{keyId}/rotate:
+    post:
+      summary: Rotate an API key
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/KeyId'
+      responses:
+        '200':
+          description: Replacement API key; value is returned only once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuedAPIKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/api-keys/{keyId}:
+    delete:
+      summary: Revoke an API key
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/KeyId'
+      responses:
+        '204':
+          description: API key revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    trustedIAMProxy:
+      type: apiKey
+      in: header
+      name: X-DevBridge-Proxy-Token
+      description: Internal compatibility credential added by the trusted IAM gateway.
+  parameters:
+    IAMDomainId:
+      name: X-IAM-Domain-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        maxLength: 128
+    IAMUserId:
+      name: X-IAM-User-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        maxLength: 128
+    IAMUserName:
+      name: X-IAM-User-Name
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+    KeyId:
+      name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 32
+  schemas:
+    Identity:
+      type: object
+      required: [accountNamespace, principalId, namespace]
+      properties:
+        accountNamespace:
+          type: string
+        principalId:
+          type: string
+        namespace:
+          type: string
+        iamUserName:
+          type: string
+    APIKeyRequest:
+      type: object
+      required: [clientId]
+      additionalProperties: false
+      properties:
+        clientId:
+          type: string
+          maxLength: 128
+        name:
+          type: string
+          maxLength: 64
+    APIKey:
+      type: object
+      required: [id, clientId, name, prefix, status, expiresAt, createdAt]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        name:
+          type: string
+        prefix:
+          type: string
+        status:
+          type: string
+          enum: [active, expired, revoked]
+        expiresAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: string
+          format: date-time
+    IssuedAPIKey:
+      allOf:
+        - $ref: '#/components/schemas/APIKey'
+        - type: object
+          required: [value]
+          properties:
+            value:
+              type: string
+              writeOnly: true
+    LoginResult:
+      allOf:
+        - $ref: '#/components/schemas/Identity'
+        - type: object
+          required: [apiKey]
+          properties:
+            apiKey:
+              $ref: '#/components/schemas/IssuedAPIKey'
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            target:
+              type: string
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Resource conflict or API key limit reached
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

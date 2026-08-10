@@ -1,0 +1,7 @@
+.env
+.idea/
+.vscode/
+http-client.private.env.json
+bin/
+coverage.out
+mgmt-service
