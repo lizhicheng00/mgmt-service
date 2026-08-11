@@ -7,6 +7,7 @@ type ErrorKind string
 const (
 	KindInvalid      ErrorKind = "invalid"
 	KindUnauthorized ErrorKind = "unauthorized"
+	KindForbidden    ErrorKind = "forbidden"
 	KindNotFound     ErrorKind = "not_found"
 	KindConflict     ErrorKind = "conflict"
 	KindInternal     ErrorKind = "internal"
@@ -35,12 +36,12 @@ func invalid(target, message string) error {
 	return &Error{Kind: KindInvalid, Code: "PARAM_INVALID", Message: message, Target: target}
 }
 
-func unauthorized() error {
+func unauthorizedTarget(target string) error {
 	return &Error{
 		Kind:    KindUnauthorized,
 		Code:    "UNAUTHORIZED",
 		Message: "authentication failed",
-		Target:  "X-API-Key",
+		Target:  target,
 	}
 }
 

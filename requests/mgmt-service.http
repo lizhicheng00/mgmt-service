@@ -1,31 +1,79 @@
 @baseUrl = http://localhost:8080
 @iamDomainId = domain-demo
 @iamUserId = user-demo
-@clientId = idea-http-client
 
 ### Health
 GET {{baseUrl}}/healthz
 
-### IAM exchange
+### 1. IAM login
 # proxyToken belongs in http-client.private.env.json and represents the trusted IAM gateway locally.
-POST {{baseUrl}}/v1/auth/iam/exchange
+POST {{baseUrl}}/v1/auth/iam/login
 X-DevBridge-Proxy-Token: {{proxyToken}}
 X-IAM-Domain-Id: {{iamDomainId}}
 X-IAM-User-Id: {{iamUserId}}
 X-IAM-User-Name: demo-user
+
+> {%
+    client.global.set("loginToken", response.body.loginToken);
+    client.global.set("defaultNamespaceId", response.body.identity.namespaceId);
+%}
+
+### 2. Exchange the one-time login token for the first API key
+POST {{baseUrl}}/v1/auth/api-key
+Authorization: Bearer {{loginToken}}
 Content-Type: application/json
 
 {
-  "clientId": "{{clientId}}",
-  "name": "idea"
+  "name": "default",
+  "permission": "write"
 }
 
-> {% client.global.set("apiKey", response.body.apiKey.value); %}
+> {% client.global.set("apiKey", response.body.value); %}
 
 ### Current identity
 GET {{baseUrl}}/v1/me
 X-API-Key: {{apiKey}}
 
-### List API keys
-GET {{baseUrl}}/v1/api-keys
+### List namespaces
+GET {{baseUrl}}/v1/namespaces
+X-API-Key: {{apiKey}}
+
+### Create namespace
+POST {{baseUrl}}/v1/namespaces
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "displayName": "Staging"
+}
+
+> {% client.global.set("namespaceId", response.body.id); %}
+
+### Rename namespace
+PATCH {{baseUrl}}/v1/namespaces/{{namespaceId}}
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "displayName": "Production"
+}
+
+### Create a read-only API key
+POST {{baseUrl}}/v1/namespaces/{{namespaceId}}/api-keys
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "name": "dashboard",
+  "permission": "read"
+}
+
+> {% client.global.set("createdKeyId", response.body.id); %}
+
+### List API keys (masked values only)
+GET {{baseUrl}}/v1/namespaces/{{namespaceId}}/api-keys
+X-API-Key: {{apiKey}}
+
+### Delete the read-only API key
+DELETE {{baseUrl}}/v1/namespaces/{{namespaceId}}/api-keys/{{createdKeyId}}
 X-API-Key: {{apiKey}}

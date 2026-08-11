@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/lizhicheng00/mgmt-service/internal/domain"
@@ -19,15 +20,22 @@ import (
 
 const maxRequestBody = 1 << 20
 
-type identityContextKey struct{}
+type authContextKey struct{}
 
 type Application interface {
-	ExchangeIAM(context.Context, domain.IAMIdentity, string, string) (domain.LoginResult, error)
-	Authenticate(context.Context, string) (domain.Identity, error)
-	ListAPIKeys(context.Context, domain.Identity) ([]domain.APIKey, error)
-	CreateAPIKey(context.Context, domain.Identity, string, string) (domain.IssuedAPIKey, error)
-	RotateAPIKey(context.Context, domain.Identity, string) (domain.IssuedAPIKey, error)
-	RevokeAPIKey(context.Context, domain.Identity, string) error
+	LoginIAM(context.Context, domain.IAMIdentity) (domain.LoginSession, error)
+	IssueLoginAPIKey(context.Context, string, string, string) (domain.IssuedAPIKey, error)
+	Authenticate(context.Context, string) (domain.AuthContext, error)
+
+	ListAPIKeys(context.Context, domain.Identity, string) ([]domain.APIKey, error)
+	CreateAPIKey(context.Context, domain.Identity, string, string, string) (domain.IssuedAPIKey, error)
+	DeleteAPIKey(context.Context, domain.Identity, string, string) error
+
+	CreateNamespace(context.Context, domain.Identity, string) (domain.Namespace, error)
+	GetNamespace(context.Context, domain.Identity, string) (domain.Namespace, error)
+	ListNamespaces(context.Context, domain.Identity) ([]domain.Namespace, error)
+	UpdateNamespace(context.Context, domain.Identity, string, string) (domain.Namespace, error)
+	DeleteNamespace(context.Context, domain.Identity, string) error
 }
 
 type Readiness interface {
@@ -36,15 +44,19 @@ type Readiness interface {
 
 type Server struct {
 	service           Application
-	store             Readiness
+	dependencies      []Readiness
 	trustedProxyToken string
 	logger            *slog.Logger
 	handler           http.Handler
 }
 
 type keyRequest struct {
-	ClientID string `json:"clientId"`
-	Name     string `json:"name"`
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+}
+
+type namespaceRequest struct {
+	DisplayName string `json:"displayName"`
 }
 
 type errorEnvelope struct {
@@ -59,15 +71,13 @@ type errorBody struct {
 
 func NewServer(
 	application Application,
-	repository Readiness,
+	dependencies []Readiness,
 	trustedProxyToken string,
 	logger *slog.Logger,
 ) *Server {
 	server := &Server{
-		service:           application,
-		store:             repository,
-		trustedProxyToken: trustedProxyToken,
-		logger:            logger,
+		service: application, dependencies: dependencies,
+		trustedProxyToken: trustedProxyToken, logger: logger,
 	}
 	server.handler = server.routes()
 	return server
@@ -82,33 +92,31 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /openapi.yaml", s.openapi)
-	mux.HandleFunc("POST /v1/auth/iam/exchange", s.exchangeIAM)
-	mux.Handle("GET /v1/me", s.authenticate(http.HandlerFunc(s.me)))
-	mux.Handle("GET /v1/api-keys", s.authenticate(http.HandlerFunc(s.listAPIKeys)))
-	mux.Handle("POST /v1/api-keys", s.authenticate(http.HandlerFunc(s.createAPIKey)))
-	mux.Handle("POST /v1/api-keys/{keyId}/rotate", s.authenticate(http.HandlerFunc(s.rotateAPIKey)))
-	mux.Handle("DELETE /v1/api-keys/{keyId}", s.authenticate(http.HandlerFunc(s.revokeAPIKey)))
+	mux.HandleFunc("POST /v1/auth/iam/login", s.loginIAM)
+	mux.HandleFunc("POST /v1/auth/api-key", s.issueLoginAPIKey)
+
+	mux.Handle("GET /v1/me", s.authenticate(domain.PermissionRead, http.HandlerFunc(s.me)))
+	mux.Handle("GET /v1/namespaces", s.authenticate(domain.PermissionRead, http.HandlerFunc(s.listNamespaces)))
+	mux.Handle("POST /v1/namespaces", s.authenticate(domain.PermissionWrite, http.HandlerFunc(s.createNamespace)))
+	mux.Handle("GET /v1/namespaces/{namespaceId}", s.authenticate(domain.PermissionRead, http.HandlerFunc(s.getNamespace)))
+	mux.Handle("PATCH /v1/namespaces/{namespaceId}", s.authenticate(domain.PermissionWrite, http.HandlerFunc(s.updateNamespace)))
+	mux.Handle("DELETE /v1/namespaces/{namespaceId}", s.authenticate(domain.PermissionWrite, http.HandlerFunc(s.deleteNamespace)))
+	mux.Handle("GET /v1/namespaces/{namespaceId}/api-keys", s.authenticate(domain.PermissionRead, http.HandlerFunc(s.listAPIKeys)))
+	mux.Handle("POST /v1/namespaces/{namespaceId}/api-keys", s.authenticate(domain.PermissionWrite, http.HandlerFunc(s.createAPIKey)))
+	mux.Handle("DELETE /v1/namespaces/{namespaceId}/api-keys/{keyId}", s.authenticate(domain.PermissionWrite, http.HandlerFunc(s.deleteAPIKey)))
 	return s.recoverPanic(s.requestContext(mux))
 }
 
-func (s *Server) exchangeIAM(response http.ResponseWriter, request *http.Request) {
-	if !constantTimeEqual(
-		request.Header.Get("X-DevBridge-Proxy-Token"),
-		s.trustedProxyToken,
-	) {
+func (s *Server) loginIAM(response http.ResponseWriter, request *http.Request) {
+	if !constantTimeEqual(request.Header.Get("X-DevBridge-Proxy-Token"), s.trustedProxyToken) {
 		writeError(response, http.StatusUnauthorized, "UNAUTHORIZED", "authentication failed", "")
 		return
 	}
-	var input keyRequest
-	if err := decodeJSON(response, request, &input); err != nil {
-		writeError(response, http.StatusBadRequest, "PARAM_INVALID", err.Error(), "body")
-		return
-	}
-	result, err := s.service.ExchangeIAM(request.Context(), domain.IAMIdentity{
+	result, err := s.service.LoginIAM(request.Context(), domain.IAMIdentity{
 		DomainID: request.Header.Get("X-IAM-Domain-Id"),
 		UserID:   request.Header.Get("X-IAM-User-Id"),
 		UserName: request.Header.Get("X-IAM-User-Name"),
-	}, input.ClientID, input.Name)
+	})
 	if err != nil {
 		s.handleError(response, request, err)
 		return
@@ -117,17 +125,94 @@ func (s *Server) exchangeIAM(response http.ResponseWriter, request *http.Request
 	writeJSON(response, http.StatusOK, result)
 }
 
-func (s *Server) me(response http.ResponseWriter, request *http.Request) {
-	writeJSON(response, http.StatusOK, identityFromContext(request.Context()))
-}
-
-func (s *Server) listAPIKeys(response http.ResponseWriter, request *http.Request) {
-	keys, err := s.service.ListAPIKeys(request.Context(), identityFromContext(request.Context()))
+func (s *Server) issueLoginAPIKey(response http.ResponseWriter, request *http.Request) {
+	var input keyRequest
+	if err := decodeJSON(response, request, &input); err != nil {
+		writeError(response, http.StatusBadRequest, "PARAM_INVALID", err.Error(), "body")
+		return
+	}
+	key, err := s.service.IssueLoginAPIKey(
+		request.Context(), bearerToken(request.Header.Get("Authorization")),
+		input.Name, input.Permission)
 	if err != nil {
 		s.handleError(response, request, err)
 		return
 	}
 	response.Header().Set("Cache-Control", "no-store")
+	writeJSON(response, http.StatusCreated, key)
+}
+
+func (s *Server) me(response http.ResponseWriter, request *http.Request) {
+	writeJSON(response, http.StatusOK, authFromContext(request.Context()))
+}
+
+func (s *Server) listNamespaces(response http.ResponseWriter, request *http.Request) {
+	values, err := s.service.ListNamespaces(request.Context(), identityFromContext(request.Context()))
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, values)
+}
+
+func (s *Server) createNamespace(response http.ResponseWriter, request *http.Request) {
+	var input namespaceRequest
+	if err := decodeJSON(response, request, &input); err != nil {
+		writeError(response, http.StatusBadRequest, "PARAM_INVALID", err.Error(), "body")
+		return
+	}
+	value, err := s.service.CreateNamespace(
+		request.Context(), identityFromContext(request.Context()), input.DisplayName)
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
+	writeJSON(response, http.StatusCreated, value)
+}
+
+func (s *Server) getNamespace(response http.ResponseWriter, request *http.Request) {
+	value, err := s.service.GetNamespace(
+		request.Context(), identityFromContext(request.Context()), request.PathValue("namespaceId"))
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, value)
+}
+
+func (s *Server) updateNamespace(response http.ResponseWriter, request *http.Request) {
+	var input namespaceRequest
+	if err := decodeJSON(response, request, &input); err != nil {
+		writeError(response, http.StatusBadRequest, "PARAM_INVALID", err.Error(), "body")
+		return
+	}
+	value, err := s.service.UpdateNamespace(
+		request.Context(), identityFromContext(request.Context()),
+		request.PathValue("namespaceId"), input.DisplayName)
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, value)
+}
+
+func (s *Server) deleteNamespace(response http.ResponseWriter, request *http.Request) {
+	err := s.service.DeleteNamespace(
+		request.Context(), identityFromContext(request.Context()), request.PathValue("namespaceId"))
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
+	response.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listAPIKeys(response http.ResponseWriter, request *http.Request) {
+	keys, err := s.service.ListAPIKeys(
+		request.Context(), identityFromContext(request.Context()), request.PathValue("namespaceId"))
+	if err != nil {
+		s.handleError(response, request, err)
+		return
+	}
 	writeJSON(response, http.StatusOK, keys)
 }
 
@@ -138,29 +223,19 @@ func (s *Server) createAPIKey(response http.ResponseWriter, request *http.Reques
 		return
 	}
 	key, err := s.service.CreateAPIKey(
-		request.Context(), identityFromContext(request.Context()), input.ClientID, input.Name)
+		request.Context(), identityFromContext(request.Context()),
+		request.PathValue("namespaceId"), input.Name, input.Permission)
 	if err != nil {
 		s.handleError(response, request, err)
 		return
 	}
-	response.Header().Set("Cache-Control", "no-store")
 	writeJSON(response, http.StatusCreated, key)
 }
 
-func (s *Server) rotateAPIKey(response http.ResponseWriter, request *http.Request) {
-	key, err := s.service.RotateAPIKey(
-		request.Context(), identityFromContext(request.Context()), request.PathValue("keyId"))
-	if err != nil {
-		s.handleError(response, request, err)
-		return
-	}
-	response.Header().Set("Cache-Control", "no-store")
-	writeJSON(response, http.StatusOK, key)
-}
-
-func (s *Server) revokeAPIKey(response http.ResponseWriter, request *http.Request) {
-	err := s.service.RevokeAPIKey(
-		request.Context(), identityFromContext(request.Context()), request.PathValue("keyId"))
+func (s *Server) deleteAPIKey(response http.ResponseWriter, request *http.Request) {
+	err := s.service.DeleteAPIKey(
+		request.Context(), identityFromContext(request.Context()),
+		request.PathValue("namespaceId"), request.PathValue("keyId"))
 	if err != nil {
 		s.handleError(response, request, err)
 		return
@@ -175,9 +250,11 @@ func (s *Server) health(response http.ResponseWriter, _ *http.Request) {
 func (s *Server) ready(response http.ResponseWriter, request *http.Request) {
 	ctx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
 	defer cancel()
-	if err := s.store.Ping(ctx); err != nil {
-		writeError(response, http.StatusServiceUnavailable, "NOT_READY", "service is not ready", "")
-		return
+	for _, dependency := range s.dependencies {
+		if err := dependency.Ping(ctx); err != nil {
+			writeError(response, http.StatusServiceUnavailable, "NOT_READY", "service is not ready", "")
+			return
+		}
 	}
 	writeJSON(response, http.StatusOK, map[string]string{"status": "ready"})
 }
@@ -189,15 +266,19 @@ func (s *Server) openapi(response http.ResponseWriter, _ *http.Request) {
 	_, _ = response.Write(openAPISpec)
 }
 
-func (s *Server) authenticate(next http.Handler) http.Handler {
+func (s *Server) authenticate(required string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		identity, err := s.service.Authenticate(request.Context(), request.Header.Get("X-API-Key"))
+		auth, err := s.service.Authenticate(request.Context(), request.Header.Get("X-API-Key"))
 		if err != nil {
 			s.handleError(response, request, err)
 			return
 		}
+		if required == domain.PermissionWrite && auth.Permission != domain.PermissionWrite {
+			writeError(response, http.StatusForbidden, "FORBIDDEN", "write permission is required", "X-API-Key")
+			return
+		}
 		response.Header().Set("Cache-Control", "no-store")
-		ctx := context.WithValue(request.Context(), identityContextKey{}, identity)
+		ctx := context.WithValue(request.Context(), authContextKey{}, auth)
 		next.ServeHTTP(response, request.WithContext(ctx))
 	})
 }
@@ -219,10 +300,8 @@ func (s *Server) recoverPanic(next http.Handler) http.Handler {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				s.logger.Error("request panic",
-					"method", request.Method,
-					"path", request.URL.Path,
-					"error", recovered,
-					"stack", string(debug.Stack()))
+					"method", request.Method, "path", request.URL.Path,
+					"error", recovered, "stack", string(debug.Stack()))
 				writeError(response, http.StatusInternalServerError,
 					"INTERNAL_ERROR", "internal server error", "")
 			}
@@ -246,6 +325,8 @@ func (s *Server) handleError(response http.ResponseWriter, request *http.Request
 		status = http.StatusBadRequest
 	case service.KindUnauthorized:
 		status = http.StatusUnauthorized
+	case service.KindForbidden:
+		status = http.StatusForbidden
 	case service.KindNotFound:
 		status = http.StatusNotFound
 	case service.KindConflict:
@@ -286,9 +367,21 @@ func writeError(response http.ResponseWriter, status int, code, message, target 
 	}})
 }
 
+func authFromContext(ctx context.Context) domain.AuthContext {
+	auth, _ := ctx.Value(authContextKey{}).(domain.AuthContext)
+	return auth
+}
+
 func identityFromContext(ctx context.Context) domain.Identity {
-	identity, _ := ctx.Value(identityContextKey{}).(domain.Identity)
-	return identity
+	return authFromContext(ctx).Identity
+}
+
+func bearerToken(header string) string {
+	scheme, token, found := strings.Cut(strings.TrimSpace(header), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }
 
 func constantTimeEqual(actual, expected string) bool {

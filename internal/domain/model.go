@@ -2,6 +2,11 @@ package domain
 
 import "time"
 
+const (
+	PermissionRead  = "read"
+	PermissionWrite = "write"
+)
+
 type IAMIdentity struct {
 	DomainID string
 	UserID   string
@@ -14,6 +19,7 @@ type IdentitySeed struct {
 	PrincipalID      string
 	NamespaceID      string
 	Namespace        string
+	DisplayName      string
 	Source           string
 }
 
@@ -21,34 +27,41 @@ type Identity struct {
 	AccountID        string `json:"-"`
 	AccountNamespace string `json:"accountNamespace"`
 	PrincipalID      string `json:"principalId"`
-	NamespaceID      string `json:"-"`
+	NamespaceID      string `json:"namespaceId"`
 	Namespace        string `json:"namespace"`
 	IAMDomainID      string `json:"-"`
 	IAMUserID        string `json:"-"`
 	IAMUserName      string `json:"iamUserName,omitempty"`
 }
 
+type AuthContext struct {
+	Identity
+	Permission string `json:"permission"`
+	APIKeyID   string `json:"-"`
+}
+
+type LoginSession struct {
+	LoginToken string    `json:"loginToken"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	Identity   Identity  `json:"identity"`
+}
+
 type NewAPIKey struct {
 	ID          string
 	NamespaceID string
-	PrincipalID string
-	ClientID    string
 	Name        string
-	Prefix      string
+	Mask        string
 	SecretHash  []byte
-	ExpiresAt   time.Time
+	Permission  string
 }
 
 type APIKey struct {
 	ID         string     `json:"id"`
-	ClientID   string     `json:"clientId"`
 	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
-	Status     string     `json:"status"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
+	Mask       string     `json:"mask"`
+	Permission string     `json:"permission"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
-	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
 }
 
 type IssuedAPIKey struct {
@@ -56,15 +69,25 @@ type IssuedAPIKey struct {
 	Value string `json:"value"`
 }
 
-type LoginResult struct {
-	Identity
-	APIKey IssuedAPIKey `json:"apiKey"`
-}
-
 type Credential struct {
 	Identity
 	APIKeyID   string
-	Status     string
-	SecretHash []byte
-	ExpiresAt  time.Time
+	Permission string
+}
+
+type NewNamespace struct {
+	ID          string
+	AccountID   string
+	PrincipalID string
+	Name        string
+	DisplayName string
+}
+
+type Namespace struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	DisplayName string    `json:"displayName"`
+	Default     bool      `json:"default"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }

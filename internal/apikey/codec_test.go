@@ -2,60 +2,55 @@ package apikey
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
-func TestCodecGenerateParseAndVerify(t *testing.T) {
+func TestCodecGeneratesBase36Key(t *testing.T) {
 	codec := NewCodec("01234567890123456789012345678901")
-	value, prefix, hash, err := codec.Generate("abcdefghijklmnopqrstuvwx12")
-	if err != nil {
-		t.Fatalf("Generate() error = %v", err)
-	}
-	if value == "" || prefix == "" || bytes.Contains(hash, []byte(value)) {
-		t.Fatalf("Generate() returned invalid credential material")
-	}
-	id, secret, err := codec.Parse(value)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	if id != "abcdefghijklmnopqrstuvwx12" {
-		t.Fatalf("Parse() id = %q", id)
-	}
-	if !codec.Verify(id, secret, hash) {
-		t.Fatal("Verify() rejected generated credential")
-	}
-	if codec.Verify(id, secret+"x", hash) {
-		t.Fatal("Verify() accepted modified secret")
+	seen := make(map[string]struct{})
+	for range 100 {
+		value, mask, digest, err := codec.Generate()
+		if err != nil {
+			t.Fatalf("Generate() error = %v", err)
+		}
+		if len(value) != 32 || strings.Trim(value, alphabet) != "" {
+			t.Fatalf("Generate() value = %q", value)
+		}
+		if mask != value[:2]+"..."+value[28:] {
+			t.Fatalf("Generate() mask = %q", mask)
+		}
+		if len(digest) != 32 || bytes.Contains(digest, []byte(value)) {
+			t.Fatalf("Generate() digest is invalid")
+		}
+		if _, exists := seen[value]; exists {
+			t.Fatalf("Generate() returned duplicate value %q", value)
+		}
+		seen[value] = struct{}{}
+		parsed, err := codec.Digest(value)
+		if err != nil || !bytes.Equal(parsed, digest) {
+			t.Fatalf("Digest() = %x, %v; want %x", parsed, err, digest)
+		}
 	}
 }
 
 func TestCodecRejectsMalformedKeys(t *testing.T) {
 	codec := NewCodec("01234567890123456789012345678901")
 	for _, value := range []string{
-		"",
-		"invalid",
-		"dbk_missing-secret",
-		"dbk_id_not-base64!",
-		"dbk_id_c2hvcnQ",
+		"", strings.Repeat("a", 31), strings.Repeat("a", 33),
+		strings.Repeat("A", 32), strings.Repeat("-", 32),
 	} {
-		if _, _, err := codec.Parse(value); err == nil {
-			t.Errorf("Parse(%q) succeeded", value)
+		if _, err := codec.Digest(value); err == nil {
+			t.Errorf("Digest(%q) succeeded", value)
 		}
 	}
 }
 
-func TestCodecPepperSeparatesHashes(t *testing.T) {
-	first := NewCodec("11111111111111111111111111111111")
-	second := NewCodec("22222222222222222222222222222222")
-	value, _, hash, err := first.Generate("abcdefghijklmnopqrstuvwx12")
-	if err != nil {
-		t.Fatalf("Generate() error = %v", err)
-	}
-	id, secret, err := first.Parse(value)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	if second.Verify(id, secret, hash) {
-		t.Fatal("Verify() accepted a hash produced with another pepper")
+func TestCodecPepperSeparatesDigests(t *testing.T) {
+	value := strings.Repeat("a", 32)
+	first, _ := NewCodec(strings.Repeat("1", 32)).Digest(value)
+	second, _ := NewCodec(strings.Repeat("2", 32)).Digest(value)
+	if bytes.Equal(first, second) {
+		t.Fatal("different peppers produced the same digest")
 	}
 }

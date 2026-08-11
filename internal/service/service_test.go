@@ -1,14 +1,17 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lizhicheng00/mgmt-service/internal/apikey"
 	"github.com/lizhicheng00/mgmt-service/internal/domain"
+	"github.com/lizhicheng00/mgmt-service/internal/session"
 	"github.com/lizhicheng00/mgmt-service/internal/store"
 )
 
@@ -24,11 +27,13 @@ var testIdentity = domain.Identity{
 }
 
 type fakeStore struct {
-	identity   domain.Identity
-	newKey     domain.NewAPIKey
-	credential domain.Credential
-	replaceErr error
-	touched    bool
+	identity         domain.Identity
+	newKey           domain.NewAPIKey
+	credential       domain.Credential
+	credentialDigest []byte
+	createKeyErr     error
+	touched          bool
+	namespace        domain.Namespace
 }
 
 func (f *fakeStore) Ping(context.Context) error { return nil }
@@ -38,35 +43,21 @@ func (f *fakeStore) ResolveIdentity(
 ) (domain.Identity, error) {
 	return f.identity, nil
 }
-func (f *fakeStore) ReplaceClientKey(
-	_ context.Context, key domain.NewAPIKey, _ int,
+func (f *fakeStore) CreateAPIKey(
+	_ context.Context, _ string, key domain.NewAPIKey, _ int,
 ) (domain.APIKey, error) {
 	f.newKey = key
-	if f.replaceErr != nil {
-		return domain.APIKey{}, f.replaceErr
+	if f.createKeyErr != nil {
+		return domain.APIKey{}, f.createKeyErr
 	}
 	return metadata(key), nil
 }
-func (f *fakeStore) CreateAPIKey(
-	_ context.Context, key domain.NewAPIKey, _ int,
-) (domain.APIKey, error) {
-	f.newKey = key
-	return metadata(key), nil
-}
-func (f *fakeStore) RotateAPIKey(
-	_ context.Context, _ string, key domain.NewAPIKey,
-) (domain.APIKey, error) {
-	f.newKey = key
-	return metadata(key), nil
-}
-func (f *fakeStore) RevokeAPIKey(context.Context, string, string, string, time.Time) error {
-	return nil
-}
+func (f *fakeStore) DeleteAPIKey(context.Context, string, string, string) error { return nil }
 func (f *fakeStore) ListAPIKeys(context.Context, string, string) ([]domain.APIKey, error) {
 	return []domain.APIKey{}, nil
 }
-func (f *fakeStore) FindCredential(context.Context, string) (domain.Credential, error) {
-	if f.credential.APIKeyID == "" {
+func (f *fakeStore) FindCredential(_ context.Context, digest []byte) (domain.Credential, error) {
+	if f.credential.APIKeyID == "" || !bytes.Equal(digest, f.credentialDigest) {
 		return domain.Credential{}, store.ErrNotFound
 	}
 	return f.credential, nil
@@ -75,111 +66,175 @@ func (f *fakeStore) TouchAPIKey(context.Context, string, time.Time) error {
 	f.touched = true
 	return nil
 }
+func (f *fakeStore) CreateNamespace(
+	_ context.Context, value domain.NewNamespace,
+) (domain.Namespace, error) {
+	f.namespace = domain.Namespace{
+		ID: value.ID, Name: value.Name, DisplayName: value.DisplayName,
+	}
+	return f.namespace, nil
+}
+func (f *fakeStore) GetNamespace(context.Context, string, string) (domain.Namespace, error) {
+	return f.namespace, nil
+}
+func (f *fakeStore) ListNamespaces(context.Context, string) ([]domain.Namespace, error) {
+	return []domain.Namespace{f.namespace}, nil
+}
+func (f *fakeStore) UpdateNamespace(
+	_ context.Context, _, _ string, displayName string,
+) (domain.Namespace, error) {
+	f.namespace.DisplayName = displayName
+	return f.namespace, nil
+}
+func (f *fakeStore) DeleteNamespace(context.Context, string, string) error { return nil }
 
-func TestExchangeIAMIssuesUsableAPIKey(t *testing.T) {
+type fakeSessions struct {
+	identity domain.Identity
+	token    string
+	expires  time.Time
+	consumed bool
+}
+
+func (f *fakeSessions) Ping(context.Context) error { return nil }
+func (f *fakeSessions) Close() error               { return nil }
+func (f *fakeSessions) Create(
+	_ context.Context, identity domain.Identity, _ time.Duration,
+) (string, time.Time, error) {
+	f.identity = identity
+	return f.token, f.expires, nil
+}
+func (f *fakeSessions) Consume(_ context.Context, token string) (domain.Identity, error) {
+	if token != f.token || f.consumed {
+		return domain.Identity{}, session.ErrNotFound
+	}
+	f.consumed = true
+	return f.identity, nil
+}
+
+func TestLoginAndAPIKeyIssueAreSeparate(t *testing.T) {
 	repository := &fakeStore{identity: testIdentity}
-	application := newTestService(repository)
-	now := time.Date(2026, 8, 10, 8, 0, 0, 0, time.UTC)
-	application.now = func() time.Time { return now }
+	sessions := testSessions()
+	application := newTestService(repository, sessions)
 
-	result, err := application.ExchangeIAM(context.Background(), domain.IAMIdentity{
+	login, err := application.LoginIAM(context.Background(), domain.IAMIdentity{
 		DomainID: "domain-1", UserID: "user-1", UserName: "user",
-	}, "workstation-1", "developer laptop")
+	})
 	if err != nil {
-		t.Fatalf("ExchangeIAM() error = %v", err)
+		t.Fatalf("LoginIAM() error = %v", err)
 	}
-	if result.Namespace != testIdentity.Namespace || result.APIKey.Value == "" {
-		t.Fatalf("ExchangeIAM() result = %#v", result)
+	if login.LoginToken != sessions.token || login.Identity.Namespace != testIdentity.Namespace {
+		t.Fatalf("LoginIAM() result = %#v", login)
 	}
-	if string(repository.newKey.SecretHash) == result.APIKey.Value {
-		t.Fatal("store received plaintext API key")
+	if repository.newKey.ID != "" {
+		t.Fatal("LoginIAM() issued an API key")
 	}
 
-	repository.credential = domain.Credential{
-		Identity:   testIdentity,
-		APIKeyID:   repository.newKey.ID,
-		Status:     "active",
-		SecretHash: repository.newKey.SecretHash,
-		ExpiresAt:  repository.newKey.ExpiresAt,
+	issued, err := application.IssueLoginAPIKey(
+		context.Background(), login.LoginToken, "", "")
+	if err != nil {
+		t.Fatalf("IssueLoginAPIKey() error = %v", err)
 	}
-	identity, err := application.Authenticate(context.Background(), result.APIKey.Value)
+	if len(issued.Value) != 32 || strings.Trim(issued.Value, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+		t.Fatalf("IssueLoginAPIKey() value = %q", issued.Value)
+	}
+	if issued.Name != "default" || issued.Permission != domain.PermissionWrite {
+		t.Fatalf("IssueLoginAPIKey() metadata = %#v", issued.APIKey)
+	}
+	if repository.newKey.NamespaceID != testIdentity.NamespaceID ||
+		bytes.Equal(repository.newKey.SecretHash, []byte(issued.Value)) {
+		t.Fatalf("stored key = %#v", repository.newKey)
+	}
+	if _, err := application.IssueLoginAPIKey(
+		context.Background(), login.LoginToken, "second", "read"); err == nil {
+		t.Fatal("IssueLoginAPIKey() reused a one-time login token")
+	}
+}
+
+func TestAuthenticateReturnsNamespaceAndPermission(t *testing.T) {
+	repository := &fakeStore{identity: testIdentity}
+	sessions := testSessions()
+	application := newTestService(repository, sessions)
+	issued, err := application.IssueLoginAPIKey(
+		context.Background(), sessions.token, "automation", domain.PermissionRead)
+	if err != nil {
+		t.Fatalf("IssueLoginAPIKey() error = %v", err)
+	}
+	repository.credential = domain.Credential{
+		Identity: testIdentity, APIKeyID: repository.newKey.ID, Permission: domain.PermissionRead,
+	}
+	repository.credentialDigest = repository.newKey.SecretHash
+
+	auth, err := application.Authenticate(context.Background(), issued.Value)
 	if err != nil {
 		t.Fatalf("Authenticate() error = %v", err)
 	}
-	if identity.Namespace != testIdentity.Namespace || !repository.touched {
-		t.Fatalf("Authenticate() identity = %#v, touched = %v", identity, repository.touched)
+	if auth.Namespace != testIdentity.Namespace || auth.Permission != domain.PermissionRead || !repository.touched {
+		t.Fatalf("Authenticate() = %#v, touched = %v", auth, repository.touched)
 	}
-	if _, err := application.Authenticate(
-		context.Background(), result.APIKey.Value+"x"); err == nil {
-		t.Fatal("Authenticate() accepted modified API key")
+	modified := issued.Value[:31] + "0"
+	if modified == issued.Value {
+		modified = issued.Value[:31] + "1"
 	}
-}
-
-func TestAuthenticateRejectsExpiredKey(t *testing.T) {
-	repository := &fakeStore{identity: testIdentity}
-	application := newTestService(repository)
-	now := time.Date(2026, 8, 10, 8, 0, 0, 0, time.UTC)
-	application.now = func() time.Time { return now }
-	result, err := application.ExchangeIAM(context.Background(), domain.IAMIdentity{
-		DomainID: "domain-1", UserID: "user-1",
-	}, "workstation-1", "")
-	if err != nil {
-		t.Fatalf("ExchangeIAM() error = %v", err)
-	}
-	repository.credential = domain.Credential{
-		Identity:   testIdentity,
-		APIKeyID:   repository.newKey.ID,
-		Status:     "active",
-		SecretHash: repository.newKey.SecretHash,
-		ExpiresAt:  now.Add(-time.Second),
-	}
-	if _, err := application.Authenticate(context.Background(), result.APIKey.Value); err == nil {
-		t.Fatal("Authenticate() accepted expired API key")
+	if _, err := application.Authenticate(context.Background(), modified); err == nil {
+		t.Fatal("Authenticate() accepted a modified API key")
 	}
 }
 
-func TestExchangeIAMMapsKeyLimit(t *testing.T) {
-	repository := &fakeStore{identity: testIdentity, replaceErr: store.ErrKeyLimit}
-	application := newTestService(repository)
-	_, err := application.ExchangeIAM(context.Background(), domain.IAMIdentity{
-		DomainID: "domain-1", UserID: "user-1",
-	}, "workstation-1", "")
+func TestIssueMapsNamespaceKeyLimit(t *testing.T) {
+	repository := &fakeStore{identity: testIdentity, createKeyErr: store.ErrKeyLimit}
+	sessions := testSessions()
+	application := newTestService(repository, sessions)
+	_, err := application.IssueLoginAPIKey(context.Background(), sessions.token, "default", "write")
 	applicationError, ok := err.(*Error)
 	if !ok || applicationError.Code != "API_KEY_LIMIT" {
-		t.Fatalf("ExchangeIAM() error = %#v", err)
+		t.Fatalf("IssueLoginAPIKey() error = %#v", err)
 	}
 }
 
-func TestExchangeIAMValidatesIdentityBeforeStore(t *testing.T) {
+func TestLoginValidatesIdentityBeforeStore(t *testing.T) {
 	repository := &fakeStore{identity: testIdentity}
-	application := newTestService(repository)
-	_, err := application.ExchangeIAM(context.Background(), domain.IAMIdentity{
+	application := newTestService(repository, testSessions())
+	_, err := application.LoginIAM(context.Background(), domain.IAMIdentity{
 		DomainID: "invalid value", UserID: "user-1",
-	}, "workstation-1", "")
+	})
 	applicationError, ok := err.(*Error)
 	if !ok || applicationError.Target != "X-IAM-Domain-Id" {
-		t.Fatalf("ExchangeIAM() error = %#v", err)
+		t.Fatalf("LoginIAM() error = %#v", err)
 	}
 }
 
-func newTestService(repository store.Store) *Service {
+func TestCreateNamespaceKeepsCanonicalNameServerManaged(t *testing.T) {
+	repository := &fakeStore{identity: testIdentity}
+	application := newTestService(repository, testSessions())
+	created, err := application.CreateNamespace(context.Background(), testIdentity, "Production")
+	if err != nil {
+		t.Fatalf("CreateNamespace() error = %v", err)
+	}
+	if created.DisplayName != "Production" || !strings.HasPrefix(created.Name, "ns-u-") {
+		t.Fatalf("CreateNamespace() = %#v", created)
+	}
+}
+
+func newTestService(repository store.Store, sessions session.Store) *Service {
 	return New(
 		repository,
+		sessions,
 		apikey.NewCodec("01234567890123456789012345678901"),
-		90*24*time.Hour,
-		5,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 }
 
+func testSessions() *fakeSessions {
+	return &fakeSessions{
+		identity: testIdentity,
+		token:    strings.Repeat("l", 43),
+		expires:  time.Date(2026, 8, 11, 8, 5, 0, 0, time.UTC),
+	}
+}
+
 func metadata(key domain.NewAPIKey) domain.APIKey {
 	return domain.APIKey{
-		ID:        key.ID,
-		ClientID:  key.ClientID,
-		Name:      key.Name,
-		Prefix:    key.Prefix,
-		Status:    "active",
-		ExpiresAt: key.ExpiresAt,
-		CreatedAt: time.Now().UTC(),
+		ID: key.ID, Name: key.Name, Mask: key.Mask, Permission: key.Permission,
+		CreatedAt: time.Date(2026, 8, 11, 8, 0, 0, 0, time.UTC),
 	}
 }

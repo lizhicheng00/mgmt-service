@@ -3,22 +3,20 @@ package config
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
-	t.Setenv("DATABASE_DSN", "user:password@tcp(localhost:3306)/mgmt")
-	t.Setenv("API_KEY_PEPPER", strings.Repeat("p", 32))
-	t.Setenv("IAM_TRUSTED_PROXY_TOKEN", strings.Repeat("t", 32))
+	setRequiredEnvironment(t)
 	t.Setenv("SERVER_ADDRESS", "")
-	t.Setenv("API_KEY_TTL_HOURS", "")
-	t.Setenv("API_KEY_MAX_ACTIVE", "")
+	t.Setenv("REDIS_ADDRESS", "")
+	t.Setenv("REDIS_PASSWORD", "")
+	t.Setenv("REDIS_DB", "")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Address != ":8080" || cfg.APIKeyTTL != 90*24*time.Hour || cfg.MaxActiveKeys != 5 {
+	if cfg.Address != ":8080" || cfg.RedisAddress != "localhost:6379" || cfg.RedisDB != 0 {
 		t.Fatalf("Load() defaults = %#v", cfg)
 	}
 }
@@ -39,13 +37,17 @@ func TestLoadRequiresSecrets(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsInvalidNumericConfiguration(t *testing.T) {
+func TestLoadRejectsInvalidRedisDatabase(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("REDIS_DB", "-1")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted a negative REDIS_DB")
+	}
+}
+
+func setRequiredEnvironment(t *testing.T) {
+	t.Helper()
 	t.Setenv("DATABASE_DSN", "user:password@tcp(localhost:3306)/mgmt")
 	t.Setenv("API_KEY_PEPPER", strings.Repeat("p", 32))
 	t.Setenv("IAM_TRUSTED_PROXY_TOKEN", strings.Repeat("t", 32))
-	t.Setenv("API_KEY_TTL_HOURS", "0")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() accepted zero API_KEY_TTL_HOURS")
-	}
 }

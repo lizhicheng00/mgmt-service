@@ -118,6 +118,7 @@ func legacySeed(options bindOptions) (domain.IdentitySeed, error) {
 		PrincipalID:      principalID,
 		NamespaceID:      namespaceID,
 		Namespace:        options.namespace,
+		DisplayName:      options.namespace,
 		Source:           "legacy",
 	}, nil
 }

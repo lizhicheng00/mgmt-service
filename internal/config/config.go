@@ -6,41 +6,33 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
-const (
-	defaultAddress     = ":8080"
-	defaultKeyTTLHours = 24 * 90
-	defaultMaxKeys     = 5
-)
+const defaultAddress = ":8080"
 
 type Config struct {
 	Address           string
 	DatabaseDSN       string
+	RedisAddress      string
+	RedisPassword     string
+	RedisDB           int
 	APIKeyPepper      string
 	TrustedProxyToken string
-	APIKeyTTL         time.Duration
-	MaxActiveKeys     int
 }
 
 func Load() (Config, error) {
-	ttlHours, err := positiveInt("API_KEY_TTL_HOURS", defaultKeyTTLHours)
+	redisDB, err := nonNegativeInt("REDIS_DB", 0)
 	if err != nil {
 		return Config{}, err
 	}
-	maxKeys, err := positiveInt("API_KEY_MAX_ACTIVE", defaultMaxKeys)
-	if err != nil {
-		return Config{}, err
-	}
-
 	cfg := Config{
 		Address:           valueOrDefault("SERVER_ADDRESS", defaultAddress),
 		DatabaseDSN:       strings.TrimSpace(os.Getenv("DATABASE_DSN")),
+		RedisAddress:      valueOrDefault("REDIS_ADDRESS", "localhost:6379"),
+		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
+		RedisDB:           redisDB,
 		APIKeyPepper:      os.Getenv("API_KEY_PEPPER"),
 		TrustedProxyToken: os.Getenv("IAM_TRUSTED_PROXY_TOKEN"),
-		APIKeyTTL:         time.Duration(ttlHours) * time.Hour,
-		MaxActiveKeys:     maxKeys,
 	}
 
 	var missing []string
@@ -59,14 +51,14 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-func positiveInt(name string, fallback int) (int, error) {
+func nonNegativeInt(name string, fallback int) (int, error) {
 	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
 		return fallback, nil
 	}
 	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
-		return 0, fmt.Errorf("%s must be a positive integer", name)
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer", name)
 	}
 	return value, nil
 }
