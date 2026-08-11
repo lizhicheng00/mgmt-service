@@ -10,13 +10,12 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("SERVER_ADDRESS", "")
 	t.Setenv("REDIS_ADDRESS", "")
 	t.Setenv("REDIS_PASSWORD", "")
-	t.Setenv("REDIS_DB", "")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Address != ":8080" || cfg.RedisAddress != "localhost:6379" || cfg.RedisDB != 0 {
+	if cfg.Address != ":8080" || cfg.RedisAddress != "localhost:6379" {
 		t.Fatalf("Load() defaults = %#v", cfg)
 	}
 }
@@ -34,14 +33,6 @@ func TestLoadRequiresSecrets(t *testing.T) {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("Load() error %q does not mention %s", err, name)
 		}
-	}
-}
-
-func TestLoadRejectsInvalidRedisDatabase(t *testing.T) {
-	setRequiredEnvironment(t)
-	t.Setenv("REDIS_DB", "-1")
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() accepted a negative REDIS_DB")
 	}
 }
 

@@ -21,8 +21,6 @@ var testIdentity = domain.Identity{
 	PrincipalID:      "prn_test",
 	NamespaceID:      "nsp_test",
 	Namespace:        "ns-user",
-	IAMDomainID:      "domain-1",
-	IAMUserID:        "user-1",
 	IAMUserName:      "user",
 }
 

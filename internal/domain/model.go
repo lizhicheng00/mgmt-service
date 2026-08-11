@@ -20,7 +20,6 @@ type IdentitySeed struct {
 	NamespaceID      string
 	Namespace        string
 	DisplayName      string
-	Source           string
 }
 
 type Identity struct {
@@ -29,15 +28,12 @@ type Identity struct {
 	PrincipalID      string `json:"principalId"`
 	NamespaceID      string `json:"namespaceId"`
 	Namespace        string `json:"namespace"`
-	IAMDomainID      string `json:"-"`
-	IAMUserID        string `json:"-"`
 	IAMUserName      string `json:"iamUserName,omitempty"`
 }
 
 type AuthContext struct {
 	Identity
 	Permission string `json:"permission"`
-	APIKeyID   string `json:"-"`
 }
 
 type LoginSession struct {

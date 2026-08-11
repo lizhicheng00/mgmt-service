@@ -24,19 +24,13 @@ type Store struct {
 }
 
 type payload struct {
-	AccountID        string `json:"accountId"`
-	AccountNamespace string `json:"accountNamespace"`
-	PrincipalID      string `json:"principalId"`
-	NamespaceID      string `json:"namespaceId"`
-	Namespace        string `json:"namespace"`
-	IAMDomainID      string `json:"iamDomainId"`
-	IAMUserID        string `json:"iamUserId"`
-	IAMUserName      string `json:"iamUserName"`
+	PrincipalID string `json:"principalId"`
+	NamespaceID string `json:"namespaceId"`
 }
 
-func Open(address, password string, database int) *Store {
+func Open(address, password string) *Store {
 	return &Store{client: redis.NewClient(&redis.Options{
-		Addr: address, Password: password, DB: database,
+		Addr: address, Password: password,
 	})}
 }
 
@@ -106,18 +100,14 @@ func redisKey(token string) string {
 
 func payloadFromIdentity(identity domain.Identity) payload {
 	return payload{
-		AccountID: identity.AccountID, AccountNamespace: identity.AccountNamespace,
-		PrincipalID: identity.PrincipalID, NamespaceID: identity.NamespaceID,
-		Namespace: identity.Namespace, IAMDomainID: identity.IAMDomainID,
-		IAMUserID: identity.IAMUserID, IAMUserName: identity.IAMUserName,
+		PrincipalID: identity.PrincipalID,
+		NamespaceID: identity.NamespaceID,
 	}
 }
 
 func (p payload) identity() domain.Identity {
 	return domain.Identity{
-		AccountID: p.AccountID, AccountNamespace: p.AccountNamespace,
-		PrincipalID: p.PrincipalID, NamespaceID: p.NamespaceID,
-		Namespace: p.Namespace, IAMDomainID: p.IAMDomainID,
-		IAMUserID: p.IAMUserID, IAMUserName: p.IAMUserName,
+		PrincipalID: p.PrincipalID,
+		NamespaceID: p.NamespaceID,
 	}
 }

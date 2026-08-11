@@ -325,8 +325,6 @@ func (s *Server) handleError(response http.ResponseWriter, request *http.Request
 		status = http.StatusBadRequest
 	case service.KindUnauthorized:
 		status = http.StatusUnauthorized
-	case service.KindForbidden:
-		status = http.StatusForbidden
 	case service.KindNotFound:
 		status = http.StatusNotFound
 	case service.KindConflict:

@@ -17,7 +17,7 @@ func TestLoginSessionIsOpaqueAndSingleUse(t *testing.T) {
 	if address == "" {
 		t.Skip("TEST_REDIS_ADDRESS is not configured")
 	}
-	store := Open(address, "", 0)
+	store := Open(address, "")
 	defer store.Close()
 	ctx := context.Background()
 	if err := store.Ping(ctx); err != nil {
@@ -50,7 +50,8 @@ func TestLoginSessionIsOpaqueAndSingleUse(t *testing.T) {
 	}
 
 	consumed, err := store.Consume(ctx, token)
-	if err != nil || consumed.NamespaceID != identity.NamespaceID || consumed.AccountID != identity.AccountID {
+	if err != nil || consumed.NamespaceID != identity.NamespaceID ||
+		consumed.PrincipalID != identity.PrincipalID {
 		t.Fatalf("Consume() = %#v, %v", consumed, err)
 	}
 	if _, err := store.Consume(ctx, token); !errors.Is(err, session.ErrNotFound) {

@@ -29,7 +29,6 @@ CREATE TABLE namespace (
     owner_principal_id VARCHAR(32) NOT NULL,
     name VARCHAR(128) NOT NULL,
     display_name VARCHAR(64) NOT NULL,
-    source VARCHAR(16) NOT NULL DEFAULT 'native',
     is_default TINYINT UNSIGNED NOT NULL DEFAULT 0,
     status VARCHAR(16) NOT NULL DEFAULT 'active',
     default_owner_principal_id VARCHAR(32)

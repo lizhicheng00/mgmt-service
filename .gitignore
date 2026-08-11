@@ -4,4 +4,4 @@
 http-client.private.env.json
 bin/
 coverage.out
-mgmt-service
+/mgmt-service

@@ -37,7 +37,7 @@ func TestStoreIdentityNamespaceAndAPIKeyLifecycle(t *testing.T) {
 	seed := domain.IdentitySeed{
 		AccountID: "acc_" + suffix, AccountNamespace: "ns-a-" + suffix,
 		PrincipalID: "prn_" + suffix, NamespaceID: "nsp_" + suffix,
-		Namespace: "ns-u-" + suffix, DisplayName: "Default", Source: "native",
+		Namespace: "ns-u-" + suffix, DisplayName: "Default",
 	}
 	identity, err := repository.ResolveIdentity(ctx, iam, seed)
 	if err != nil {
@@ -46,7 +46,7 @@ func TestStoreIdentityNamespaceAndAPIKeyLifecycle(t *testing.T) {
 	repeated, err := repository.ResolveIdentity(ctx, iam, domain.IdentitySeed{
 		AccountID: "acc_unused", AccountNamespace: "ns-a-unused-" + suffix,
 		PrincipalID: "prn_unused", NamespaceID: "nsp_unused",
-		Namespace: "ns-u-unused-" + suffix, DisplayName: "Unused", Source: "native",
+		Namespace: "ns-u-unused-" + suffix, DisplayName: "Unused",
 	})
 	if err != nil {
 		t.Fatalf("repeated ResolveIdentity() error = %v", err)

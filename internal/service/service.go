@@ -104,7 +104,7 @@ func (s *Service) Authenticate(ctx context.Context, rawKey string) (domain.AuthC
 		s.logger.Debug("failed to update API key usage", "keyId", credential.APIKeyID, "error", err)
 	}
 	return domain.AuthContext{
-		Identity: credential.Identity, Permission: credential.Permission, APIKeyID: credential.APIKeyID,
+		Identity: credential.Identity, Permission: credential.Permission,
 	}, nil
 }
 
@@ -322,7 +322,7 @@ func newIdentitySeed(userName string) (domain.IdentitySeed, error) {
 	}
 	return domain.IdentitySeed{
 		AccountID: accountID, AccountNamespace: accountNamespace, PrincipalID: principalID,
-		NamespaceID: namespaceID, Namespace: namespace, DisplayName: displayName, Source: "native",
+		NamespaceID: namespaceID, Namespace: namespace, DisplayName: displayName,
 	}, nil
 }
 

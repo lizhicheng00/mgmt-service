@@ -132,11 +132,11 @@ func (s *Store) ResolveIdentity(
 
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO namespace (
-			id, account_id, owner_principal_id, name, display_name, source, is_default
-		) VALUES (?, ?, ?, ?, ?, ?, 1)
+			id, account_id, owner_principal_id, name, display_name, is_default
+		) VALUES (?, ?, ?, ?, ?, 1)
 		ON DUPLICATE KEY UPDATE id = id`,
 		seed.NamespaceID, identity.AccountID, identity.PrincipalID,
-		seed.Namespace, seed.DisplayName, seed.Source)
+		seed.Namespace, seed.DisplayName)
 	if err != nil {
 		return domain.Identity{}, mapWriteError("upsert default namespace", err)
 	}
@@ -155,8 +155,6 @@ func (s *Store) ResolveIdentity(
 		return domain.Identity{}, store.ErrUnauthorized
 	}
 
-	identity.IAMDomainID = iam.DomainID
-	identity.IAMUserID = iam.UserID
 	if err := tx.Commit(); err != nil {
 		return domain.Identity{}, fmt.Errorf("commit identity transaction: %w", err)
 	}
@@ -258,8 +256,7 @@ func (s *Store) FindCredential(ctx context.Context, secretHash []byte) (domain.C
 	var credential domain.Credential
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.id, a.account_namespace, p.id, n.id, n.name,
-		       a.iam_domain_id, p.iam_user_id, COALESCE(p.iam_user_name, ''),
-		       k.id, k.permission
+		       COALESCE(p.iam_user_name, ''), k.id, k.permission
 		FROM api_key k
 		JOIN namespace n ON n.id = k.namespace_id
 		JOIN iam_principal p ON p.id = n.owner_principal_id
@@ -273,8 +270,6 @@ func (s *Store) FindCredential(ctx context.Context, secretHash []byte) (domain.C
 		&credential.PrincipalID,
 		&credential.NamespaceID,
 		&credential.Namespace,
-		&credential.IAMDomainID,
-		&credential.IAMUserID,
 		&credential.IAMUserName,
 		&credential.APIKeyID,
 		&credential.Permission,
@@ -303,9 +298,9 @@ func (s *Store) CreateNamespace(
 ) (domain.Namespace, error) {
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO namespace (
-			id, account_id, owner_principal_id, name, display_name, source, is_default
+			id, account_id, owner_principal_id, name, display_name, is_default
 		)
-		SELECT ?, p.account_id, p.id, ?, ?, 'native', 0
+		SELECT ?, p.account_id, p.id, ?, ?, 0
 		FROM iam_principal p
 		JOIN iam_account a ON a.id = p.account_id
 		WHERE p.id = ? AND p.account_id = ?

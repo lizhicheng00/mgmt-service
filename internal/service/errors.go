@@ -7,7 +7,6 @@ type ErrorKind string
 const (
 	KindInvalid      ErrorKind = "invalid"
 	KindUnauthorized ErrorKind = "unauthorized"
-	KindForbidden    ErrorKind = "forbidden"
 	KindNotFound     ErrorKind = "not_found"
 	KindConflict     ErrorKind = "conflict"
 	KindInternal     ErrorKind = "internal"

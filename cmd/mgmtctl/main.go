@@ -58,7 +58,7 @@ func run(arguments []string) error {
 	defer repository.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	seed, err := legacySeed(options)
+	seed, err := bindingSeed(options)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (o bindOptions) validate() error {
 	return nil
 }
 
-func legacySeed(options bindOptions) (domain.IdentitySeed, error) {
+func bindingSeed(options bindOptions) (domain.IdentitySeed, error) {
 	accountID, err := idgen.New("acc_")
 	if err != nil {
 		return domain.IdentitySeed{}, err
@@ -119,7 +119,6 @@ func legacySeed(options bindOptions) (domain.IdentitySeed, error) {
 		NamespaceID:      namespaceID,
 		Namespace:        options.namespace,
 		DisplayName:      options.namespace,
-		Source:           "legacy",
 	}, nil
 }
 
